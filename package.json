@@ -1,0 +1,9 @@
+{
+  "name": "herald",
+  "private": true,
+  "description": "Report Pi session status to the herald board in Emacs",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./pi/herald.ts"]
+  }
+}

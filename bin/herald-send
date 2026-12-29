@@ -1,0 +1,68 @@
+#!/bin/sh
+# Report to the herald board in Emacs.
+#
+# Usage: herald-send FILTER [JQ-OPTION...]
+#
+# Applies the jq FILTER, given any JQ-OPTIONs such as --arg, to the JSON
+# on stdin and passes the result to
+# (herald-report REX_BLOCK JSON) through emacsclient, then prints
+# what Emacs returned.  If emacsclient is unavailable or fails (such as
+# on a remote Rex server) and rex is available, falls back to calling
+# Emacs's herald.report client action through rex.
+#
+# The result's pid, which tells the agent apart from agents it runs
+# itself, defaults to CLAUDE_PID: the process ID that Claude Code gives
+# its hooks and status line.  Both values reach Emacs as string
+# literals, never as code.  Does nothing outside a Rex terminal with
+# REX_BLOCK, and gives up after 5 seconds, so a missing Emacs server
+# never holds up the agent.
+set -u
+
+case "${REX_BLOCK:-}" in
+  '' | *[!A-Za-z0-9_:-]*)
+    cat >/dev/null
+    exit 0
+    ;;
+esac
+
+if ! command -v jq >/dev/null 2>&1; then
+  cat >/dev/null
+  exit 0
+fi
+
+filter=$1
+shift
+parsed=$(jq -r --arg id "$REX_BLOCK" "$@" "($filter)"'
+  | .pid //= ($ENV.CLAUDE_PID // "" | tonumber? // null)
+  | "(herald-report \($id | tojson) \(tojson | tojson))",
+    ({id: $id, event: .} | tojson)') || exit 0
+form=${parsed%%
+*}
+args=${parsed#*
+}
+
+run_with_timeout() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 5 "$@"
+  else
+    "$@"
+  fi
+}
+
+client="${HERALD_EMACSCLIENT:-emacsclient}"
+if [ "${HERALD_TRANSPORT:-}" != rex ] && command -v "$client" >/dev/null 2>&1; then
+  if out=$(run_with_timeout "$client" --eval "$form" 2>/dev/null); then
+    [ -n "$out" ] && printf '%s\n' "$out"
+    exit 0
+  fi
+fi
+
+rex="${HERALD_BIN:-rex}"
+if [ "${HERALD_TRANSPORT:-}" != emacsclient ] && command -v "$rex" >/dev/null 2>&1; then
+  if [ -n "${HERALD_CLIENT:-}" ]; then
+    run_with_timeout "$rex" -C "$HERALD_CLIENT" do herald.report -b "$REX_BLOCK" --args "$args" --json 2>/dev/null || :
+  else
+    run_with_timeout "$rex" do herald.report -b "$REX_BLOCK" --args "$args" --json 2>/dev/null || :
+  fi
+fi
+exit 0

@@ -1,0 +1,90 @@
+#!/bin/sh
+# Claude Code and Antigravity CLI status line command for herald.
+#
+# Runs the status line command given as the first argument, if any, so
+# the status line looks as it did, then reports the model and how much
+# of the context window is used to Emacs.  Antigravity has no hook for
+# permission prompts, so for it this also reports what the agent is
+# doing, and herald takes its status from that.  Does nothing more
+# outside a Rex terminal with REX_BLOCK.  See README.md.
+set -u
+
+if [ -n "${1:-}" ]; then
+  input=$(cat)
+  printf '%s\n' "$input" | sh -c "$1"
+fi
+
+case "${REX_BLOCK:-}" in
+  '' | *[!A-Za-z0-9_:-]*)
+    [ -z "${1:-}" ] && cat >/dev/null
+    exit 0
+    ;;
+esac
+if ! command -v jq >/dev/null 2>&1; then
+  [ -z "${1:-}" ] && cat >/dev/null
+  exit 0
+fi
+
+# One jq run: the cache key on the first line, the report on the second.
+# Antigravity runs this through sh -c, which execs it, so the parent is
+# the agent itself.  Its process ID tells it apart from agents it runs.
+jq_filter='
+  . as $input
+  | (($block | gsub("[^A-Za-z0-9_-]"; "_")) + "-"
+     + (.session_id // "" | gsub("[^A-Za-z0-9-]"; ""))),
+  ((.context_window // {}) as $c
+  | ($c.current_usage // {}
+     | (.input_tokens // 0) + (.cache_creation_input_tokens // 0)
+       + (.cache_read_input_tokens // 0)
+     | if . > 0 then . else null end) as $tokens
+  | {hook_event_name: "Info",
+     model_name: (.model.display_name // .model.id // null),
+     context_tokens: $tokens,
+     context_percent: (if $tokens then $c.used_percentage else null end)}
+   + if $input.product == "antigravity" then
+       ($input.tool_confirmation_pending == true) as $pending
+       | {hook_event_name: "AgyState",
+          agent_state: ($input.agent_state // null),
+          tool_confirmation_pending: $pending,
+          message: (if $pending then "Waiting for tool approval" else null end),
+          title: ($input.conversation_title // null),
+          cwd: ($input.cwd // null),
+          transcript_path: ($input.transcript_path // null),
+          pid: ($ppid | tonumber? // null)}
+     else {} end
+   | tojson)
+'
+if [ -n "${1:-}" ]; then
+  parsed=$(printf '%s\n' "$input" | jq -r --arg ppid "$PPID" --arg block "$REX_BLOCK" "$jq_filter") || exit 0
+else
+  parsed=$(jq -r --arg ppid "$PPID" --arg block "$REX_BLOCK" "$jq_filter") || exit 0
+fi
+key=${parsed%%
+*}
+info=${parsed#*
+}
+
+# The status line runs after every message, so only call Emacs when the
+# numbers change.  The last report Emacs accepted is kept per block and
+# session, in a directory only this user can write to.
+dir="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/herald"
+last="$dir/statusline-$key"
+if [ -r "$last" ]; then
+  prev=
+  IFS= read -r prev <"$last" || :
+  if [ "$prev" = "$info" ]; then
+    exit 0
+  fi
+fi
+
+case "$0" in
+  */*) send="${0%/*}/herald-send" ;;
+  *) send="./herald-send" ;;
+esac
+
+# Emacs answers t (emacsclient) or true (rex) once it has recorded the numbers.
+reply=$(printf '%s\n' "$info" | "$send" .)
+if { [ "$reply" = t ] || [ "$reply" = true ]; } && { [ -d "$dir" ] || mkdir -p "$dir"; }; then
+  printf '%s\n' "$info" >"$last"
+fi
+exit 0
