@@ -71,7 +71,7 @@ Requires Emacs 29.1+, [rexel](https://github.com/dakra/rexel) (and
 
 ```elisp
 (use-package herald
-  :load-path "~/projects/herald"
+  :vc (:url "https://github.com/lukejewers/herald")
   :after rexel
   :bind-keymap ("C-c a" . herald-command-map)
   :config
@@ -113,9 +113,9 @@ integrations once. Outside a Rex terminal (`REX_BLOCK` unset) they do
 nothing.
 
 ```sh
-claude plugin marketplace add ~/projects/herald
+claude plugin marketplace add lukejewers/herald
 claude plugin install herald@herald
-pi install ~/projects/herald
+pi install git:github.com/lukejewers/herald
 ```
 
 Then set `herald-load-integrations` to nil so launched agents don't
@@ -195,6 +195,9 @@ another client owns the block.
   `(blocked done)`.
 - `herald-refresh-interval`: seconds between board redraws. Default 10.
   Nil redraws only when an agent reports.
+- `herald-control-child-frame`: show the `herald-control` board in a
+  child frame on graphical Emacs so the agent terminal below is not
+  resized. Default t.
 - `herald-transcript-major-mode`: mode for transcripts. Default
   `markdown-mode` if installed.
 - `herald-transcript-with-prompt`: show the transcript above Ctrl+G
