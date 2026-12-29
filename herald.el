@@ -602,7 +602,7 @@ For a directory, the end of the path says most."
       ;; From the board's window, if it is shown, so that the window's
       ;; point stays on the same agent when another window is selected.
       (save-selected-window
-        (when-let* ((window (get-buffer-window board t)))
+        (when-let* ((window (get-buffer-window board 'visible)))
           (select-window window 'norecord))
         (tabulated-list-print t)
         ;; hl-line moves its overlay only after a command, not a redraw.
@@ -645,7 +645,7 @@ Only agent events add or remove rows, so this leaves the popup's size
 alone, in case you have resized it."
   (let ((board (get-buffer herald-buffer-name)))
     (cond ((not board) (herald--stop-refresh-timer))
-          ((get-buffer-window board t) (herald--redraw-board board)))))
+          ((get-buffer-window board 'visible) (herald--redraw-board board)))))
 
 (defun herald--stop-refresh-timer ()
   "Stop redrawing the board on a timer."
@@ -972,13 +972,20 @@ board elsewhere."
         (or (frame-parent frame) frame)
       frame)))
 
-(defun herald--control-child-frame (&optional parent)
-  "Return the live control board child frame for PARENT, or nil."
+(defun herald--control-cached-frame (&optional parent)
+  "Return any live control board child frame for PARENT, visible or hidden."
   (let ((parent (herald--control-parent-frame parent)))
     (seq-find (lambda (frame)
                 (and (herald--control-frame-p frame)
                      (eq (frame-parent frame) parent)))
               (frame-list))))
+
+(defun herald--control-child-frame (&optional parent)
+  "Return the live active control board child frame for PARENT, or nil."
+  (when-let* ((frame (herald--control-cached-frame parent)))
+    (when (and (frame-parameter frame 'herald-control-active)
+               (frame-visible-p frame))
+      frame)))
 
 (defun herald--control-use-child-frame-p (&optional frame)
   "Return non-nil if `herald-control' should use a child frame on FRAME."
@@ -1011,6 +1018,18 @@ board elsewhere."
                 #'herald--control-other-window)
         (set-window-parameter window 'other-window nil)))))
 
+(defun herald--hide-control-frame (frame)
+  "Hide control child FRAME for reuse and clean up its parent frame."
+  (when (frame-live-p frame)
+    (let ((parent (frame-parent frame))
+          (board-window (frame-root-window frame)))
+      (set-frame-parameter frame 'herald-control-active nil)
+      (when (window-live-p board-window)
+        (set-window-parameter board-window 'herald-control nil)
+        (set-window-parameter board-window 'herald-control-configuration nil))
+      (make-frame-invisible frame)
+      (herald--detach-control-other-window parent))))
+
 (defun herald--delete-control-frame (frame)
   "Delete control child FRAME and clean up its parent frame."
   (let ((parent (and (frame-live-p frame) (frame-parent frame))))
@@ -1039,19 +1058,18 @@ displayed in a child frame."
         (other-window count all-frames)))))
 
 (defun herald--close-control-board (board-window)
-  "Close control screen BOARD-WINDOW, deleting its child frame if any."
+  "Close control screen BOARD-WINDOW, hiding its child frame if any."
   (when (window-live-p board-window)
     (let ((frame (window-frame board-window)))
       (if (herald--control-frame-p frame)
-          (herald--delete-control-frame frame)
+          (herald--hide-control-frame frame)
         (delete-window board-window)))))
 
 (defun herald--on-board-kill ()
-  "Delete any control child frame displaying the board buffer being killed."
-  (dolist (window (get-buffer-window-list (current-buffer) nil t))
-    (let ((frame (window-frame window)))
-      (when (herald--control-frame-p frame)
-        (herald--delete-control-frame frame)))))
+  "Delete any control child frames when the board buffer is killed."
+  (dolist (frame (frame-list))
+    (when (herald--control-frame-p frame)
+      (herald--delete-control-frame frame))))
 
 (defun herald--fit-control-frame (frame parent &optional force)
   "Position and size control child FRAME across the top of PARENT.
@@ -1088,41 +1106,78 @@ With FORCE non-nil, always apply parameters even if they appear unchanged."
                  (width . (text-pixels . ,text-width))
                  (height . (text-pixels . ,text-height))))))))
 
+(defun herald--control-frame-appearance (parent)
+  "Return appearance frame parameters matching PARENT for a child frame."
+  (let ((bg (or (face-background 'default parent t)
+                (frame-parameter parent 'background-color)))
+        (fg (or (face-foreground 'default parent t)
+                (frame-parameter parent 'foreground-color))))
+    `(,@(when bg `((background-color . ,bg)))
+      ,@(when fg `((foreground-color . ,fg)))
+      (font . ,(frame-parameter parent 'font))
+      (left-fringe . ,(frame-parameter parent 'left-fringe))
+      (right-fringe . ,(frame-parameter parent 'right-fringe)))))
+
+(defun herald--sync-control-frame-appearance (frame parent)
+  "Update FRAME's colors, font and fringes if PARENT's have changed."
+  (let ((changes nil)
+        (frame-inhibit-implied-resize t))
+    (pcase-dolist (`(,param . ,val) (herald--control-frame-appearance parent))
+      (unless (equal (frame-parameter frame param) val)
+        (push (cons param val) changes)))
+    (when changes
+      (modify-frame-parameters frame (nreverse changes)))))
+
 (defun herald--open-control-frame (parent board)
-  "Create and return a hidden child frame on PARENT displaying BOARD."
-  (let* ((frame-resize-pixelwise t)
-         (edges (window-pixel-edges (frame-root-window parent)))
-         (left (nth 0 edges))
-         (top (nth 1 edges))
-         (width (max 1 (- (nth 2 edges) left 2)))
-         (child (make-frame
-                 `((parent-frame . ,parent)
-                   (herald-control-frame . t)
-                   (minibuffer . ,(minibuffer-window parent))
-                   (visibility . nil)
-                   (undecorated . t)
-                   (fullscreen . nil)
-                   (no-accept-focus . nil)
-                   (no-other-frame . t)
-                   (skip-taskbar . t)
-                   (desktop-dont-save . t)
-                   (menu-bar-lines . 0)
-                   (tool-bar-lines . 0)
-                   (tab-bar-lines . 0)
-                   (vertical-scroll-bars . nil)
-                   (horizontal-scroll-bars . nil)
-                   (left-fringe . ,(frame-parameter parent 'left-fringe))
-                   (right-fringe . ,(frame-parameter parent 'right-fringe))
-                   (border-width . 0)
-                   (child-frame-border-width . 1)
-                   (unsplittable . t)
-                   (z-group . above)
-                   (font . ,(frame-parameter parent 'font))
-                   (left . ,left)
-                   (top . ,top)
-                   (width . (text-pixels . ,width))
-                   (height . ,window-min-height)))))
-    (set-window-buffer (frame-root-window child) board)
+  "Return a hidden child frame on PARENT displaying BOARD, reusing one if cached."
+  (let* ((inhibit-redisplay t)
+         (frame-inhibit-implied-resize t)
+         (frame-resize-pixelwise t)
+         (before-make-frame-hook nil)
+         (after-make-frame-functions nil)
+         (cached (herald--control-cached-frame parent))
+         (child
+          (if (and cached (window-live-p (frame-root-window cached)))
+              (progn
+                (herald--sync-control-frame-appearance cached parent)
+                cached)
+            (when cached
+              (herald--delete-control-frame cached))
+            (let* ((edges (window-pixel-edges (frame-root-window parent)))
+                   (left (nth 0 edges))
+                   (top (nth 1 edges))
+                   (width (max 1 (- (nth 2 edges) left 2)))
+                   (rows (max window-min-height
+                              (min (max window-min-height (/ (frame-height parent) 3))
+                                   (+ 2 (with-current-buffer board
+                                          (count-lines (point-min) (point-max))))))))
+              (make-frame
+               `((parent-frame . ,parent)
+                 (herald-control-frame . t)
+                 (minibuffer . ,(minibuffer-window parent))
+                 (visibility . nil)
+                 (undecorated . t)
+                 (fullscreen . nil)
+                 (no-accept-focus . nil)
+                 (no-other-frame . t)
+                 (skip-taskbar . t)
+                 (desktop-dont-save . t)
+                 (menu-bar-lines . 0)
+                 (tool-bar-lines . 0)
+                 (tab-bar-lines . 0)
+                 (vertical-scroll-bars . nil)
+                 (horizontal-scroll-bars . nil)
+                 (border-width . 0)
+                 (child-frame-border-width . 1)
+                 (unsplittable . t)
+                 (z-group . above)
+                 ,@(herald--control-frame-appearance parent)
+                 (left . ,left)
+                 (top . ,top)
+                 (width . (text-pixels . ,width))
+                 (height . ,rows)))))))
+    (unless (eq (window-buffer (frame-root-window child)) board)
+      (set-window-buffer (frame-root-window child) board))
     child))
 
 (defun herald--sync-control-frame (frame)
@@ -1136,7 +1191,7 @@ With FORCE non-nil, always apply parameters even if they appear unchanged."
           (progn
             (herald--attach-control-other-window frame)
             (herald--fit-control-frame child frame))
-        (herald--delete-control-frame child)))))
+        (herald--hide-control-frame child)))))
 
 ;;;###autoload
 (defun herald-control ()
@@ -1173,7 +1228,9 @@ Called again, leave the control screen with `herald-control-quit'."
                                (set-window-buffer win board)
                                win))))
         (when agent
-          (set-window-buffer agent-window (herald-agent-buffer agent)))
+          (let ((agent-buf (herald-agent-buffer agent)))
+            (unless (eq (window-buffer agent-window) agent-buf)
+              (set-window-buffer agent-window agent-buf))))
         (set-window-parameter board-window 'herald-control agent-window)
         (set-window-parameter board-window 'herald-control-configuration
                               configuration)
@@ -1188,12 +1245,14 @@ Called again, leave the control screen with `herald-control-quit'."
             (hl-line-highlight)))
         (if child
             (progn
-              (set-window-parameter board-window 'other-window
-                                    #'herald--control-other-window)
-              (herald--attach-control-other-window parent)
-              (herald--fit-control-frame child parent t)
+              (let ((inhibit-redisplay t)
+                    (frame-inhibit-implied-resize t))
+                (set-frame-parameter child 'herald-control-active t)
+                (set-window-parameter board-window 'other-window
+                                      #'herald--control-other-window)
+                (herald--attach-control-other-window parent)
+                (herald--fit-control-frame child parent))
               (make-frame-visible child)
-              (raise-frame child)
               (herald--select-window board-window))
           (select-window board-window)
           (herald--fit-board board-window 3))))))
@@ -1213,7 +1272,7 @@ selected."
            (child-frame (and (herald--control-frame-p board-frame)
                              board-frame)))
       (when child-frame
-        (herald--delete-control-frame child-frame)
+        (herald--hide-control-frame child-frame)
         (when (frame-live-p parent)
           (select-frame-set-input-focus parent)))
       (set-window-configuration configuration)
@@ -2208,6 +2267,9 @@ above it."
     (advice-remove 'ghostel--on-user-input #'herald--note-input)
     (herald--unregister-action)
     (herald--stop-refresh-timer)
+    (dolist (frame (frame-list))
+      (when (herald--control-frame-p frame)
+        (herald--delete-control-frame frame)))
     (setq herald--lighter "")))
 
 (provide 'herald)
