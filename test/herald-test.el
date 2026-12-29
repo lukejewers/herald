@@ -8,10 +8,15 @@
 
 (defvar ghostel-annotation-function)
 (defvar ghostel-buffer-name-function)
+(defvar native-comp-enable-subr-trampolines)
 (defvar rexel-environment)
 (defvar rexel-kill-buffer-action)
 (defvar rexel-autostart-server)
 (declare-function rexel-block-id "rexel" (&optional buffer))
+
+;; Avoid native-comp trampoline builds when tests cl-letf C primitives.
+(when (boundp 'native-comp-enable-subr-trampolines)
+  (setq native-comp-enable-subr-trampolines nil))
 
 (defconst herald-test-hook
   (expand-file-name "../bin/herald-hook"
@@ -399,6 +404,7 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
            (real-set-window-parameter (symbol-function 'set-window-parameter))
            (real-set-window-point (symbol-function 'set-window-point))
            (real-selected-window (symbol-function 'selected-window))
+           (real-selected-frame (symbol-function 'selected-frame))
            (real-frame-root-window (symbol-function 'frame-root-window))
            (real-frame-live-p (symbol-function 'frame-live-p))
            (real-frame-parent (symbol-function 'frame-parent))
@@ -424,10 +430,10 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
                 ((symbol-function 'herald--control-cached-frame)
                  (lambda (&optional _) (and child-live child)))
                 ((symbol-function 'herald--fit-control-frame)
-                 (lambda (f p &optional force)
+                 (lambda (f p)
                    (should (eq f child))
                    (should (eq p parent))
-                   (push (list 'fit force) events)))
+                   (push 'fit events)))
                 ((symbol-function 'make-frame-visible)
                  (lambda (f)
                    (should (eq f child))
@@ -507,7 +513,9 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
                    (if (eq w board-win) pos (funcall real-set-window-point w pos))))
                 ((symbol-function 'selected-window)
                  (lambda () (if in-board board-win (funcall real-selected-window))))
-                ((symbol-function 'herald--on-board-kill)
+                ((symbol-function 'selected-frame)
+                 (lambda () (if in-board child (funcall real-selected-frame))))
+                ((symbol-function 'herald--delete-control-frames)
                  (lambda ()
                    (when child-live
                      (herald--delete-control-frame child)))))
@@ -555,7 +563,12 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
             (should (eq (selected-window) agent-win))
             ;; C-c a l from the agent hides the child frame for reuse and keeps the agent.
             (setq events nil)
-            (herald-control)
+            (let ((restored-config nil))
+              (cl-letf (((symbol-function 'set-window-configuration)
+                         (lambda (&rest _) (setq restored-config t))))
+                (herald-control))
+              ;; Single-window parent skips set-window-configuration on quit.
+              (should-not restored-config))
             (should child-live)
             (should-not child-visible)
             (should-not (herald--control-board-window))
@@ -563,13 +576,12 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
             (should (= (window-height agent-win) orig-height))
             (should (eq (window-buffer agent-win) first))
             (should (member 'invisible events))
-            (should (member (list 'focus parent) events))
             ;; Reopening reuses the hidden child frame without recreating it.
             (setq events nil)
             (herald-control)
             (should child-visible)
             (should (member 'reuse events))
-            ;; q hides the child frame and stays on the agent without resizing.
+            ;; q hides the child frame, focuses parent, and stays on the agent.
             (setq events nil)
             (herald-list-quit)
             (should child-live)
@@ -579,16 +591,53 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
             (should (eq (selected-window) agent-win))
             (should (= (window-height agent-win) orig-height))
             (should (member 'invisible events))
+            (should (member (list 'focus parent) events))
             ;; Parent resize syncs the child frame's geometry.
             (herald-control)
             (setq events nil)
             (herald--sync-control-frame parent)
-            (should (equal events '((fit nil))))
+            (should (equal events '(fit)))
             ;; Killing the board buffer deletes the cached control child frame.
             (kill-buffer herald-buffer-name)
             (should-not child-live)))))
     (when (get-buffer herald-buffer-name)
       (kill-buffer herald-buffer-name))))
+
+(ert-deftest herald-test-refresh-skips-hidden-board-and-unchanged-lighter ()
+  (herald-test-with-terminal terminal
+    (herald-test-report "block:1" 'hook_event_name "UserPromptSubmit" 'cwd "/tmp")
+    (let ((board (herald--board))
+          (redraws 0)
+          (mode-line-updates 0))
+      (unwind-protect
+          (save-window-excursion
+            (delete-other-windows)
+            (switch-to-buffer terminal)
+            (cl-letf* ((orig-redraw (symbol-function 'herald--redraw-board))
+                       ((symbol-function 'herald--redraw-board)
+                        (lambda (b)
+                          (cl-incf redraws)
+                          (funcall orig-redraw b)))
+                       ((symbol-function 'force-mode-line-update)
+                        (lambda (&optional _) (cl-incf mode-line-updates))))
+              ;; Token update while board is hidden and lighter stays "".
+              (herald-test-report "block:1" 'hook_event_name "Info"
+                                  'context_tokens 1000 'context_percent 5)
+              (should (= redraws 0))
+              (should (= mode-line-updates 0))
+              (should herald--board-stale)
+              ;; Status change to blocked updates the lighter once.
+              (herald-test-report "block:1" 'hook_event_name "Notification"
+                                  'notification_type "permission_prompt")
+              (should (= redraws 0))
+              (should (= mode-line-updates 1))
+              ;; Switching manually to the stale board redraws it.
+              (switch-to-buffer board)
+              (herald--mark-seen)
+              (should (= redraws 1))
+              (should-not herald--board-stale)))
+        (when (buffer-live-p board)
+          (kill-buffer board))))))
 
 (ert-deftest herald-test-control-child-frame-can-be-disabled ()
   (herald-test-with-terminal terminal
