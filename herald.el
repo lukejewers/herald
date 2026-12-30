@@ -727,14 +727,7 @@ DIVISOR defaults to 2, for half the frame."
 Closes its Rex block on the server even when `rexel-kill-buffer-action'
 is not `close'."
   (interactive)
-  (let ((buffer (herald--list-buffer)))
-    (when (yes-or-no-p (format "Kill agent in %s? " (buffer-name buffer)))
-      ;; Already confirmed, so skip the running-process query and always
-      ;; close the block on the Rex server.
-      (let ((kill-buffer-query-functions nil)
-            (rexel-kill-buffer-action 'close))
-        (kill-buffer buffer))
-      (herald--refresh))))
+  (herald-kill (herald--list-buffer)))
 
 (defun herald--control-target ()
   "Return the agent window below the board, if this is the control screen."
@@ -2361,9 +2354,32 @@ agent, or with a prefix argument, choose one."
         (rename-buffer (herald--transcript-buffer-name buffer) t))))
   (herald--refresh))
 
+;;;###autoload
+(defun herald-kill (buffer)
+  "Kill the agent in BUFFER and its transcript buffer, after confirming.
+Closes its Rex block on the server even when `rexel-kill-buffer-action'
+is not `close'.  Interactively, kill the current agent (or the agent on
+the current line of the board); outside an agent, or with a prefix
+argument, choose one."
+  (interactive
+   (list (or (unless current-prefix-arg
+               (herald--current-agent-buffer))
+             (herald--read-agent-buffer "Kill agent"))))
+  (when (yes-or-no-p (format "Kill agent in %s? " (buffer-name buffer)))
+    (let ((transcript (get-buffer (herald--transcript-buffer-name buffer)))
+          ;; Already confirmed, so skip the running-process query and always
+          ;; close the block on the Rex server.
+          (kill-buffer-query-functions nil)
+          (rexel-kill-buffer-action 'close))
+      (kill-buffer buffer)
+      (when (and transcript (buffer-live-p transcript))
+        (kill-buffer transcript)))
+    (herald--refresh)))
+
 (defvar-keymap herald-command-map
   "a" #'herald-launch
   "b" #'herald-switch-to-agent
+  "k" #'herald-kill
   "l" #'herald-control
   "C-b" #'herald
   "n" #'herald-next

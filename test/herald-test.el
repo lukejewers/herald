@@ -1097,6 +1097,49 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
         (should (= (buffer-size) 0))))
     (kill-buffer herald-buffer-name)))
 
+(ert-deftest herald-test-kill-command ()
+  (should (eq (keymap-lookup herald-command-map "k") #'herald-kill))
+  (herald-test-with-terminal (first second third)
+    (herald-test-report "block:1" 'hook_event_name "UserPromptSubmit")
+    (herald-test-report "block:2" 'hook_event_name "UserPromptSubmit")
+    (herald-test-report "block:3" 'hook_event_name "UserPromptSubmit")
+    (let ((rexel-kill-buffer-action 'keep)
+          (first-transcript (herald--transcript-buffer first))
+          (second-transcript (herald--transcript-buffer second))
+          picked
+          seen-kill-action)
+      (unwind-protect
+          (progn
+            (with-current-buffer first
+              (add-hook 'kill-buffer-hook
+                        (lambda () (setq seen-kill-action rexel-kill-buffer-action))
+                        nil t))
+            (cl-letf (((symbol-function 'herald--read-agent-buffer)
+                       (lambda (_prompt) (setq picked t) third))
+                      ((symbol-function 'yes-or-no-p) (lambda (_) t)))
+              ;; In an agent buffer, kills that agent and its transcript without picking.
+              (with-current-buffer first
+                (call-interactively #'herald-kill))
+              (should-not picked)
+              (should-not (buffer-live-p first))
+              (should-not (buffer-live-p first-transcript))
+              (should (eq seen-kill-action 'close))
+              ;; In a transcript buffer, kills its source agent and the transcript.
+              (with-current-buffer second-transcript
+                (call-interactively #'herald-kill))
+              (should-not picked)
+              (should-not (buffer-live-p second))
+              (should-not (buffer-live-p second-transcript))
+              ;; Outside an agent buffer, prompts to pick an agent to kill.
+              (with-temp-buffer
+                (call-interactively #'herald-kill))
+              (should picked)
+              (should-not (buffer-live-p third))))
+        (when (buffer-live-p first-transcript)
+          (kill-buffer first-transcript))
+        (when (buffer-live-p second-transcript)
+          (kill-buffer second-transcript))))))
+
 (ert-deftest herald-test-board-shows-terminal-title ()
   (herald-test-with-terminal terminal
     (herald-test-report "block:1" 'hook_event_name "UserPromptSubmit" 'cwd "/tmp")
