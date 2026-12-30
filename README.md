@@ -20,9 +20,10 @@ they survive Emacs restarts and disconnects.
   window below, or run `herald-control` again to get your windows back.
 - `herald-launch` starts an agent in a new Rex tab in the project's
   Rex session (creating the session if needed), asking for an optional
-  name to give `*claude: PROJECT (NAME)*` or `*claude: PROJECT*`. `C-u`
-  asks for a project. With `herald-launch-ask-name` set to nil, `C-u
-  C-u` asks for a name.
+  name to give `*claude: PROJECT (NAME)*` or `*claude: PROJECT*`. Set
+  `herald-default-agent` to skip the agent prompt. `C-u` asks for a
+  project. With `herald-launch-ask-name` set to nil, `C-u C-u` asks
+  for a name.
 - `herald-next` jumps to the agent that has waited longest. Blocked
   agents come before finished ones.
 - `herald-switch-to-agent` picks an agent with `completing-read`,
@@ -178,6 +179,8 @@ another client owns the block.
   `(NAME PROGRAM ARGS...)`. Default `claude`, `codex`, `pi` and `agy`.
   Run directly by the Rex server with your login shell's `PATH`, without
   shell parsing.
+- `herald-default-agent`: agent name from `herald-agent-commands` that
+  `herald-launch` starts without prompting. Default nil (ask each time).
 - `herald-host`: default Rex server label for `herald-launch`.
   Default nil (this machine's Rex server).
 - `herald-session-function`: function returning the Rex session label

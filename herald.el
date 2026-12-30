@@ -96,6 +96,13 @@ Rex server with your login shell's PATH, without shell parsing."
   :type '(alist :key-type (string :tag "Name")
                 :value-type (repeat :tag "Program and arguments" string)))
 
+(defcustom herald-default-agent nil
+  "Name of the agent `herald-launch' starts without prompting.
+Must match a key in `herald-agent-commands'.  When nil,
+`herald-launch' asks which agent to start each time."
+  :type '(choice (const :tag "Ask each time" nil)
+                 (string :tag "Agent name")))
+
 (defcustom herald-load-integrations t
   "Whether `herald-launch' loads herald's agent integrations itself.
 When non-nil, Claude Code gets this checkout as a plugin with
@@ -1529,6 +1536,16 @@ integration files are missing."
                      herald-agent-commands nil t nil
                      'herald--agent-history default)))
 
+(defun herald--launch-agent ()
+  "Return the agent name for an interactive `herald-launch'.
+Uses `herald-default-agent' when non-nil, otherwise prompts with
+`herald--read-agent'."
+  (if herald-default-agent
+      (if (assoc herald-default-agent herald-agent-commands)
+          herald-default-agent
+        (user-error "Unknown agent: %s" herald-default-agent))
+    (herald--read-agent)))
+
 (defun herald--launch-directory (&optional choose)
   "Return the directory to launch an agent in.
 That is the current project's root, unless CHOOSE is non-nil or there
@@ -1658,11 +1675,12 @@ AGENT is a name in `herald-agent-commands'.  The buffer is named
 non-empty string, and keeps that name.  The block opens in the Rex
 session named by `herald-session-function' (by default the project's
 session, creating it if needed).
-Interactively, DIRECTORY is the current project's root; with one prefix
-argument, or outside a project, choose a project.  Ask for NAME when
-`herald-launch-ask-name' is non-nil, or with two prefix arguments,
+Interactively, use `herald-default-agent' when non-nil, otherwise
+prompt for an agent.  DIRECTORY is the current project's root; with one
+prefix argument, or outside a project, choose a project.  Ask for NAME
+when `herald-launch-ask-name' is non-nil, or with two prefix arguments,
 which also keep the current project."
-  (interactive (list (herald--read-agent)
+  (interactive (list (herald--launch-agent)
                      (herald--launch-directory (equal current-prefix-arg '(4)))
                      (and (or herald-launch-ask-name
                               (equal current-prefix-arg '(16)))

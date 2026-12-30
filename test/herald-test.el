@@ -1911,6 +1911,37 @@ records a thunk in `:pending-show' instead of creating the buffer right away)."
           (should (equal (buffer-name (nth 1 (plist-get state :buffers)))
                          "*pi: project (tests)*")))))))
 
+(ert-deftest herald-test-launch-uses-default-agent ()
+  (let ((herald-agent-commands '(("claude" "claude")
+                                 ("pi" "pi")))
+        (herald-load-integrations nil)
+        (herald-launch-ask-name nil)
+        asked-agent
+        asked-dir)
+    (herald-test-with-fake-rexel state
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _) (setq asked-agent t) "pi"))
+                ((symbol-function 'herald--launch-directory)
+                 (lambda (_choose) (setq asked-dir t) "/tmp/project")))
+        (let ((herald-default-agent "claude"))
+          (call-interactively #'herald-launch)
+          (should-not asked-agent)
+          (should asked-dir)
+          (should (equal (buffer-name (car (plist-get state :buffers)))
+                         "*claude: project*")))
+        (let ((herald-default-agent nil))
+          (setq asked-agent nil)
+          (call-interactively #'herald-launch)
+          (should asked-agent)
+          (should (equal (buffer-name (nth 1 (plist-get state :buffers)))
+                         "*pi: project*")))
+        (let ((herald-default-agent "nope"))
+          (setq asked-agent nil
+                asked-dir nil)
+          (should-error (call-interactively #'herald-launch) :type 'user-error)
+          (should-not asked-agent)
+          (should-not asked-dir))))))
+
 (ert-deftest herald-test-launch-rejects-unknown-agent ()
   (let ((herald-agent-commands '(("claude" "claude"))))
     (herald-test-with-fake-rexel state
