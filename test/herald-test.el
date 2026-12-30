@@ -988,6 +988,60 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
           (quit-window)
           (kill-buffer herald-buffer-name))))))
 
+(ert-deftest herald-test-rename-command ()
+  (should (eq (keymap-lookup herald-command-map "r") #'herald-rename))
+  (herald-test-with-terminal (first second)
+    (herald-test-report "block:1" 'hook_event_name "UserPromptSubmit")
+    (herald-test-report "block:2" 'hook_event_name "UserPromptSubmit")
+    (with-current-buffer first
+      (rename-buffer "*claude: project*" t))
+    (with-current-buffer second
+      (rename-buffer "*pi: project*" t))
+    (let (picked)
+      (cl-letf (((symbol-function 'herald--read-agent-buffer)
+                 (lambda (_prompt) (setq picked t) second))
+                ((symbol-function 'read-string)
+                 (lambda (_prompt initial)
+                   (if initial (concat initial "-2") "api"))))
+        ;; In an agent buffer, renames that agent without prompting to pick.
+        (with-current-buffer first
+          (call-interactively #'herald-rename))
+        (should-not picked)
+        (should (equal (buffer-name first) "*claude: project (api)*"))
+        ;; In its transcript buffer, renames the source agent and transcript.
+        (let ((transcript (herald--transcript-buffer first)))
+          (unwind-protect
+              (progn
+                (with-current-buffer transcript
+                  (call-interactively #'herald-rename))
+                (should-not picked)
+                (should (equal (buffer-name first) "*claude: project (api-2)*"))
+                (should (equal (buffer-name transcript)
+                               "*claude: project (api-2) transcript*")))
+            (kill-buffer transcript)))
+        ;; With a prefix argument in an agent buffer, picks another agent.
+        (with-current-buffer first
+          (let ((current-prefix-arg '(4)))
+            (call-interactively #'herald-rename)))
+        (should picked)
+        (should (equal (buffer-name second) "*pi: project (api)*"))
+        ;; Outside an agent buffer, picks an agent to rename.
+        (setq picked nil)
+        (with-temp-buffer
+          (call-interactively #'herald-rename))
+        (should picked)
+        (should (equal (buffer-name second) "*pi: project (api-2)*"))
+        ;; On the board, renames the agent on the current line.
+        (setq picked nil)
+        (save-window-excursion
+          (herald)
+          (goto-char (point-min))
+          (call-interactively #'herald-rename)
+          (quit-window))
+        (should-not picked)
+        (should (equal (buffer-name first) "*claude: project (api-2-2)*"))
+        (kill-buffer herald-buffer-name)))))
+
 (ert-deftest herald-test-refresh-tick-keeps-popup-size ()
   (herald-test-with-terminal _terminal
     (herald-test-report "block:1" 'hook_event_name "UserPromptSubmit")

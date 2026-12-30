@@ -882,28 +882,7 @@ the current line."
      (list buffer
            (read-string "Name (empty for none): "
                         (cdr (herald--split-agent-buffer-name buffer))))))
-  (let* ((transcript (get-buffer (herald--transcript-buffer-name buffer)))
-         (base (car (herald--split-agent-buffer-name buffer)))
-         (new-name (herald--agent-buffer-name base name))
-         (trimmed (and name (string-trim name))))
-    (with-current-buffer buffer
-      (setq-local ghostel-buffer-name-function nil)
-      (rename-buffer new-name t))
-    ;; Keep the block's label on the Rex server in step when connected.
-    (when (and (fboundp 'rexel-block-p) (rexel-block-p buffer)
-               (fboundp 'rexel-request) (fboundp 'rexel-session-id))
-      (when-let* ((sid (rexel-session-id buffer))
-                  (bid (rexel-block-id buffer)))
-        (rexel-request buffer "session.set_block_label"
-                       `((session_id . ,sid)
-                         (block_id . ,bid)
-                         (label . ,(or trimmed "")))
-                       #'ignore)))
-    ;; Keep the transcript's name in step, or `t' would make another.
-    (when transcript
-      (with-current-buffer transcript
-        (rename-buffer (herald--transcript-buffer-name buffer) t))))
-  (herald--refresh))
+  (herald-rename buffer name))
 
 (defun herald-list-visit ()
   "Switch to the agent on the current line.
@@ -2331,12 +2310,64 @@ above it."
       ;; After display, which may restore this window's old point.
       (goto-char (point-max))))))
 
+(defun herald--current-agent-buffer ()
+  "Return the agent buffer for the current context, or nil.
+In the board, that is the agent on the current line; in an agent,
+transcript or prompt buffer, that agent's buffer."
+  (cond
+   ((derived-mode-p 'herald-list-mode)
+    (when-let* ((agent (herald--line-agent)))
+      (herald-agent-buffer agent)))
+   ((herald--buffer-agent)
+    (current-buffer))
+   ((and herald--transcript-source (buffer-live-p herald--transcript-source))
+    herald--transcript-source)
+   ((and herald--prompt-source (buffer-live-p herald--prompt-source))
+    herald--prompt-source)))
+
+;;;###autoload
+(defun herald-rename (buffer name)
+  "Give agent BUFFER the name NAME, as `herald-launch' would have.
+A blank NAME takes the name off.  Interactively, rename the current
+agent (or the agent on the current line of the board); outside an
+agent, or with a prefix argument, choose one."
+  (interactive
+   (let ((buffer (or (unless current-prefix-arg
+                       (herald--current-agent-buffer))
+                     (herald--read-agent-buffer "Rename agent"))))
+     (list buffer
+           (read-string "Name (empty for none): "
+                        (cdr (herald--split-agent-buffer-name buffer))))))
+  (let* ((transcript (get-buffer (herald--transcript-buffer-name buffer)))
+         (base (car (herald--split-agent-buffer-name buffer)))
+         (new-name (herald--agent-buffer-name base name))
+         (trimmed (and name (string-trim name))))
+    (with-current-buffer buffer
+      (setq-local ghostel-buffer-name-function nil)
+      (rename-buffer new-name t))
+    ;; Keep the block's label on the Rex server in step when connected.
+    (when (and (fboundp 'rexel-block-p) (rexel-block-p buffer)
+               (fboundp 'rexel-request) (fboundp 'rexel-session-id))
+      (when-let* ((sid (rexel-session-id buffer))
+                  (bid (rexel-block-id buffer)))
+        (rexel-request buffer "session.set_block_label"
+                       `((session_id . ,sid)
+                         (block_id . ,bid)
+                         (label . ,(or trimmed "")))
+                       #'ignore)))
+    ;; Keep the transcript's name in step, or `t' would make another.
+    (when transcript
+      (with-current-buffer transcript
+        (rename-buffer (herald--transcript-buffer-name buffer) t))))
+  (herald--refresh))
+
 (defvar-keymap herald-command-map
   "a" #'herald-launch
   "b" #'herald-switch-to-agent
   "l" #'herald-control
   "C-b" #'herald
   "n" #'herald-next
+  "r" #'herald-rename
   "t" #'herald-transcript-toggle)
 
 (defconst herald--action-name "herald.report"

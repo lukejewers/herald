@@ -29,6 +29,9 @@ they survive Emacs restarts and disconnects.
 - `herald-switch-to-agent` picks an agent with `completing-read`,
   most urgent first. Ghostel's and `consult-rexel`'s buffer pickers show
   status too.
+- `herald-rename` renames the current agent (or lets you pick one
+  outside an agent, or with `C-u`), updating its buffer name, Rex
+  block label and transcript buffer.
 - `herald-transcript-toggle` swaps an agent's terminal for its
   conversation as read-only Markdown. Prompts are headings and tool calls
   are one line each. Thinking and tool output are left out. `q` goes back
@@ -86,6 +89,7 @@ Requires Emacs 29.1+, [rexel](https://github.com/dakra/rexel) (and
 | `C-c a l`   | `herald-control`           |
 | `C-c a C-b` | `herald`                   |
 | `C-c a n`   | `herald-next`              |
+| `C-c a r`   | `herald-rename`            |
 | `C-c a t`   | `herald-transcript-toggle` |
 
 `herald-mode` starts an Emacs server if one isn't running, and also
