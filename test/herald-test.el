@@ -257,7 +257,7 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
         (should (eq (window-buffer origin) terminal))))
     (kill-buffer herald-buffer-name)))
 
-(ert-deftest herald-test-control-shows-board-above-agent ()
+(ert-deftest herald-test-control-shows-board-above-current-buffer ()
   (herald-test-with-terminal terminal
     (herald-test-report "block:1" 'hook_event_name "UserPromptSubmit" 'cwd "/tmp")
     (let ((other (generate-new-buffer "*herald-test-other*")))
@@ -272,9 +272,10 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
               (should (eq (current-buffer) (get-buffer herald-buffer-name)))
               (should (= (length (window-list)) 2))
               (should (eq (window-parameter board 'herald-control) below))
-              (should (eq (window-buffer below) terminal))
+              ;; Keeps the current buffer below until RET or o.
+              (should (eq (window-buffer below) other))
               (should (< (window-height board) (window-height below)))
-              ;; Agent events leave its size alone, and so the agent's.
+              ;; Agent events leave its size alone, and so the window below's.
               (with-selected-window board
                 (enlarge-window 3))
               (let ((height (window-height below)))
@@ -282,6 +283,7 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
                 (should (= (window-height below) height)))
               (herald-list-visit)
               (should (eq (selected-window) below))
+              (should (eq (window-buffer below) terminal))
               ;; Calling it again from the board puts the windows back as they were.
               (select-window board)
               (herald-control)
@@ -297,15 +299,25 @@ named \"*herald-test-N*\" and has block ID \"block:N\"."
                 (should (= (length (window-list)) 2))
                 (should (eq (selected-window) origin))
                 (should (eq (window-buffer origin) terminal)))
-              ;; q in the board just closes the board and stays in the agent below.
+              ;; q in the board closes the board and stays in the window below.
               (switch-to-buffer other)
               (herald-control)
               (let ((below (window-parameter nil 'herald-control)))
                 (herald-list-quit)
                 (should (one-window-p))
                 (should (eq (selected-window) below))
-                (should (eq (window-buffer) terminal))
-                (should-not (herald--control-board-window)))))
+                (should (eq (window-buffer) other))
+                (should-not (herald--control-board-window)))
+              ;; Called from the popup board, it keeps the underlying buffer below.
+              (switch-to-buffer other)
+              (herald)
+              (herald-control)
+              (let ((below (window-parameter nil 'herald-control)))
+                (should (eq (window-buffer below) other))
+                (herald-list-display)
+                (should (eq (window-buffer below) terminal))
+                (herald-list-quit)
+                (should (eq (window-buffer) terminal)))))
         (kill-buffer other)))
     (kill-buffer herald-buffer-name)))
 

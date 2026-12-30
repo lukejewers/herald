@@ -1288,21 +1288,24 @@ Used on PGTK where the control child frame has `no-accept-focus' set."
 
 ;;;###autoload
 (defun herald-control ()
-  "Fill the frame with the agent board above one agent's terminal.
+  "Fill the frame with the agent board above the current buffer.
 In the board, RET shows the agent on the current line in the window
-below and selects it, and C-o shows it there without leaving the
-board.  The agent shown first is the current buffer's, if it is an
-agent, or else the one most in need of attention.
+below and selects it, and o or C-o shows it there without leaving the
+board.  The window below keeps its current buffer until you choose
+something from the board; if it is already an agent, point starts on
+that agent's line.
 
 On graphical frames, when `herald-control-child-frame' is non-nil,
 the board opens in a child frame at the top of the frame so the
-agent's terminal is not resized.
+window below is not resized.
 
 Called again, leave the control screen with `herald-control-quit'."
   (interactive)
   (if (herald--control-board-window)
       (herald-control-quit)
-    (let ((agent (or (herald--buffer-agent) (car (herald--sorted-agents))))
+    (when (window-parameter nil 'herald-popup)
+      (quit-window))
+    (let ((agent (herald--buffer-agent))
           (single-window (= (length (window-list nil 'no-minibuf)) 1))
           (origin-buffer (window-buffer))
           (configuration (current-window-configuration))
@@ -1311,7 +1314,7 @@ Called again, leave the control screen with `herald-control-quit'."
       (unless single-window
         (let ((ignore-window-parameters t))
           (delete-other-windows)))
-      ;; This window may have been the board's popup.
+      ;; This window may have been the board's popup or dedicated.
       (set-window-parameter nil 'herald-popup nil)
       (set-window-dedicated-p nil nil)
       (let* ((agent-window (selected-window))
@@ -1323,10 +1326,9 @@ Called again, leave the control screen with `herald-control-quit'."
                              (let ((win (split-window agent-window nil 'above)))
                                (set-window-buffer win board)
                                win))))
-        (when agent
-          (let ((agent-buf (herald-agent-buffer agent)))
-            (unless (eq (window-buffer agent-window) agent-buf)
-              (set-window-buffer agent-window agent-buf))))
+        ;; Avoid showing the board in both windows if called from *herald*.
+        (when (eq (window-buffer agent-window) board)
+          (set-window-buffer agent-window (other-buffer board t)))
         (set-window-parameter board-window 'herald-control agent-window)
         (set-window-parameter board-window 'herald-control-configuration
                               (if (and child single-window)

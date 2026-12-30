@@ -14,10 +14,10 @@ they survive Emacs restarts and disconnects.
   (blocked, done, working, idle), buffer, title, model, context used,
   directory and how long it's been in that state. A blocked agent shows
   what it's waiting for instead of its title.
-- `herald-control` fills the frame with the board on top and an
-  agent below. Anything you open from the board goes in the bottom
-  window. Press `q` in the board to close it and stay in the window
-  below, or run `herald-control` again to get your windows back.
+- `herald-control` fills the frame with the board on top and the
+  current buffer below. Anything you open from the board goes in the
+  bottom window. Press `q` in the board to close it and stay in the
+  window below, or run `herald-control` again to get your windows back.
 - `herald-launch` starts an agent in a new Rex tab in the project's
   Rex session (creating the session if needed), asking for an optional
   name to give `*claude: PROJECT (NAME)*` or `*claude: PROJECT*`. `C-u`
