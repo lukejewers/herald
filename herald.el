@@ -738,8 +738,21 @@ is not `close'."
   "Select WINDOW, moving input focus when it is on another frame."
   (let ((from (selected-frame))
         (to (window-frame window)))
-    (unless (eq from to)
-      (select-frame-set-input-focus to))
+    (cond
+     ((herald--control-redirected-frame-p to)
+      (let ((parent (frame-parent to)))
+        (when (frame-live-p parent)
+          (unless (or (eq from parent) (eq from to))
+            (select-frame-set-input-focus parent))
+          (select-frame to)
+          (redirect-frame-focus parent to))))
+     ((herald--control-redirected-frame-p from)
+      (herald--clear-control-focus-redirect from)
+      (if (eq to (frame-parent from))
+          (select-frame to)
+        (select-frame-set-input-focus to)))
+     ((not (eq from to))
+      (select-frame-set-input-focus to)))
     (select-window window)))
 
 (defun herald--leave-board ()
@@ -1007,6 +1020,33 @@ board elsewhere."
   (and herald-control-child-frame
        (display-graphic-p frame)))
 
+(defun herald--control-redirect-focus-p (&optional frame)
+  "Return non-nil if control child frames on FRAME should use redirected focus.
+On PGTK, child frames are GTK widgets inside the parent frame's
+GtkWindow.  Moving GTK focus onto a child frame prevents
+`select-frame-set-input-focus' from returning widget focus to the parent
+(`pgtk_focus_frame' returns early after presenting the outer GtkWindow)
+and leaves no widget focused when `make-frame-invisible' hides the child,
+stopping all keyboard input.  Keeping `no-accept-focus' on the child and
+routing input via `redirect-frame-focus' keeps GTK focus on the parent."
+  (let ((frame (or frame (selected-frame))))
+    (and (frame-live-p frame)
+         (eq (framep-on-display frame) 'pgtk))))
+
+(defun herald--control-redirected-frame-p (frame)
+  "Return non-nil if FRAME is a control child frame using redirected focus."
+  (and (herald--control-frame-p frame)
+       (frame-parameter frame 'no-accept-focus)
+       t))
+
+(defun herald--clear-control-focus-redirect (frame)
+  "Clear focus redirection from FRAME's parent when it points through FRAME."
+  (when (frame-live-p frame)
+    (let ((parent (frame-parent frame)))
+      (when (and (frame-live-p parent)
+                 (memq (frame-focus parent) (list frame parent)))
+        (redirect-frame-focus parent nil)))))
+
 (defun herald--control-board-window (&optional frame)
   "Return the control screen's board window for FRAME, or nil."
   (let* ((parent (herald--control-parent-frame frame))
@@ -1039,22 +1079,31 @@ board elsewhere."
   (when (frame-live-p frame)
     (let ((parent (frame-parent frame))
           (board-window (frame-root-window frame))
-          (was-selected (eq frame (selected-frame))))
+          (was-selected (eq frame (selected-frame)))
+          (redirected (herald--control-redirected-frame-p frame)))
       (set-frame-parameter frame 'herald-control-active nil)
       (when (window-live-p board-window)
         (set-window-parameter board-window 'herald-control nil)
         (set-window-parameter board-window 'herald-control-configuration nil))
+      (herald--clear-control-focus-redirect frame)
       (make-frame-invisible frame)
       (herald--detach-control-other-window parent)
       (when (and was-selected (frame-live-p parent))
-        (select-frame-set-input-focus parent)))))
+        (if redirected
+            (select-frame parent)
+          (select-frame-set-input-focus parent))))))
 
 (defun herald--delete-control-frame (frame)
   "Delete control child FRAME and clean up its parent frame."
-  (let ((parent (and (frame-live-p frame) (frame-parent frame))))
+  (let ((parent (and (frame-live-p frame) (frame-parent frame)))
+        (was-selected (eq frame (selected-frame)))
+        (redirected (herald--control-redirected-frame-p frame)))
+    (herald--clear-control-focus-redirect frame)
     (when (frame-live-p frame)
       (delete-frame frame))
-    (herald--detach-control-other-window parent)))
+    (herald--detach-control-other-window parent)
+    (when (and was-selected redirected (frame-live-p parent))
+      (select-frame parent))))
 
 (defun herald--delete-control-frames ()
   "Delete all control child frames."
@@ -1152,9 +1201,13 @@ displayed in a child frame."
          (frame-resize-pixelwise t)
          (before-make-frame-hook nil)
          (after-make-frame-functions nil)
+         (redirect (herald--control-redirect-focus-p parent))
          (cached (herald--control-cached-frame parent))
          (child
-          (if (and cached (window-live-p (frame-root-window cached)))
+          (if (and cached
+                   (window-live-p (frame-root-window cached))
+                   (eq (not (null (frame-parameter cached 'no-accept-focus)))
+                       redirect))
               (progn
                 (herald--sync-control-frame-appearance cached parent)
                 cached)
@@ -1179,7 +1232,8 @@ displayed in a child frame."
                  (visibility . nil)
                  (undecorated . t)
                  (fullscreen . nil)
-                 (no-accept-focus . nil)
+                 (no-accept-focus . ,redirect)
+                 ,@(when redirect '((no-focus-on-map . t)))
                  (no-other-frame . t)
                  (skip-taskbar . t)
                  (desktop-dont-save . t)
@@ -1200,6 +1254,24 @@ displayed in a child frame."
     (unless (eq (window-buffer (frame-root-window child)) board)
       (set-window-buffer (frame-root-window child) board))
     child))
+
+(defun herald--sync-control-focus (&optional _frame)
+  "Keep parent-to-child focus redirection in step with the selected frame.
+Used on PGTK where the control child frame has `no-accept-focus' set."
+  (let* ((selected (selected-frame))
+         (parent (herald--control-parent-frame selected))
+         (child (herald--control-child-frame parent)))
+    (when (and child
+               (herald--control-redirected-frame-p child)
+               (frame-live-p parent))
+      (cond
+       ((eq selected child)
+        (unless (eq (frame-focus parent) child)
+          (redirect-frame-focus parent child)))
+       ((and (eq selected parent)
+             (not (active-minibuffer-window))
+             (memq (frame-focus parent) (list child parent)))
+        (redirect-frame-focus parent nil))))))
 
 (defun herald--sync-control-frame (frame)
   "Keep FRAME's control child frame aligned when FRAME resizes."
@@ -2274,6 +2346,7 @@ above it."
     (window-selection-change-functions . herald--mark-seen)
     (window-buffer-change-functions . herald--mark-seen)
     (window-size-change-functions . herald--sync-control-frame)
+    (window-state-change-functions . herald--sync-control-focus)
     (server-visit-hook . herald--note-prompt-source)
     (server-switch-hook . herald--prompt-opened)
     (server-done-hook . herald--prompt-done))
