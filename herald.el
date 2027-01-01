@@ -91,8 +91,9 @@ redraws only when an agent reports something."
                                        ("pi" "pi")
                                        ("agy" "agy"))
   "Agents `herald-launch' can start.
-Each element is (NAME PROGRAM ARGS...).  PROGRAM is run directly by the
-Rex server with your login shell's PATH, without shell parsing."
+Each element is (NAME PROGRAM ARGS...).  PROGRAM is run by the Rex
+server through your shell's environment, without shell parsing (see
+`herald-interactive-shell')."
   :type '(alist :key-type (string :tag "Name")
                 :value-type (repeat :tag "Program and arguments" string)))
 
@@ -130,6 +131,14 @@ status line looks the same as before."
 The name goes in the buffer name, as \"*pi: project (NAME)*\", to tell
 agents in the same project apart.  An empty answer leaves it out.  When
 nil, `herald-launch' asks only with two prefix arguments."
+  :type 'boolean)
+
+(defcustom herald-interactive-shell t
+  "Whether `herald-launch' reads interactive shell startup files.
+When non-nil, Rex sets `interactive' on the terminal block so the shell
+running the agent also reads interactive startup files such as ~/.zshrc
+or ~/.bashrc (picking up variables like EDITOR and VISUAL).  When nil,
+only the login shell's startup files are read."
   :type 'boolean)
 
 (defcustom herald-host nil
@@ -1554,6 +1563,7 @@ is no current project, in which case ask for a project."
   (let* ((env (herald--shell-env))
          (options `(,@(when cwd `((cwd . ,cwd)))
                     (command . ,(vconcat argv))
+                    ,@(when herald-interactive-shell `((interactive . t)))
                     ,@(when env `((env . ,env))))))
     `((block . ((flavor . "com.superlogical.terminal.shell")
                 (options . ,options))))))
@@ -2213,7 +2223,7 @@ it."
   :type 'boolean)
 
 (defconst herald--prompt-file-regexp
-  "/\\(?:claude-prompt-[^/]*\\.md\\|\\.codex/editor/[^/]*\\.md\\|pi-editor-[^/]*/prompt\\.md\\|jetski-prompt-[^/]*\\.txt\\)\\'"
+  "/\\(?:claude-prompt-[^/]*\\.md\\|\\.codex/editor/[^/]*\\.md\\|pi-editor-[^/]*/prompt\\.md\\|\\(?:antigravity\\|jetski\\)-prompt-[^/]*\\.txt\\)\\'"
   "Matches the file Claude Code's, Codex's, Pi's or Antigravity's Ctrl+G opens.")
 
 (defvar-local herald--prompt-source nil

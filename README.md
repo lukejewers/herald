@@ -185,8 +185,8 @@ another client owns the block.
 
 - `herald-agent-commands`: agents `herald-launch` offers, as
   `(NAME PROGRAM ARGS...)`. Default `claude`, `codex`, `pi` and `agy`.
-  Run directly by the Rex server with your login shell's `PATH`, without
-  shell parsing.
+  Run by the Rex server through your shell's environment, without shell
+  parsing.
 - `herald-default-agent`: agent name from `herald-agent-commands` that
   `herald-launch` starts without prompting. Default nil (ask each time).
 - `herald-host`: default Rex server label for `herald-launch`.
@@ -196,6 +196,9 @@ another client owns the block.
   (one session per project, matching `rexel-project`). Nil creates a new
   session per launch.
 - `herald-launch-ask-name`: always ask for a name. Default t.
+- `herald-interactive-shell`: read interactive shell startup files (such
+  as `~/.zshrc` or `~/.bashrc`) when launching agents, so settings like
+  `$EDITOR` apply. Default t.
 - `herald-load-integrations`: pass the plugin and extension flags
   when launching. Default t.
 - `herald-claude-statusline`: wrap Claude Code's status line when

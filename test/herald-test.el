@@ -1844,6 +1844,7 @@ records a thunk in `:pending-show' instead of creating the buffer right away)."
         (should (equal (alist-get 'flavor block) "com.superlogical.terminal.shell"))
         (should (equal (alist-get 'cwd opts) "/tmp/project"))
         (should (equal (alist-get 'command opts) ["claude" "--verbose"]))
+        (should (eq (alist-get 'interactive opts) t))
         (with-current-buffer buf1
           (should-not ghostel-buffer-name-function)
           (should (equal herald--launch-directory "/tmp/project/"))))
@@ -1877,6 +1878,16 @@ records a thunk in `:pending-show' instead of creating the buffer right away)."
         (should-not (assq 'label (nth 2 create)))
         (should (equal (alist-get 'REX_CLIENT env) "emacs"))
         (should (eq (alist-get 'UNSET_ME env) :null))))))
+
+(ert-deftest herald-test-launch-respects-interactive-shell ()
+  (let ((herald-interactive-shell t))
+    (let* ((layout (herald--block-layout '("pi") "/tmp/project"))
+           (opts (alist-get 'options (alist-get 'block layout))))
+      (should (eq (alist-get 'interactive opts) t))))
+  (let ((herald-interactive-shell nil))
+    (let* ((layout (herald--block-layout '("pi") "/tmp/project"))
+           (opts (alist-get 'options (alist-get 'block layout))))
+      (should-not (assq 'interactive opts)))))
 
 (ert-deftest herald-test-launch-buffers-early-events ()
   (let ((herald-agent-commands '(("pi" "pi")))
@@ -2805,7 +2816,11 @@ Next
 
 (ert-deftest herald-test-agy-prompt-file ()
   (should (string-match-p herald--prompt-file-regexp
+                          "/var/folders/x/T/antigravity-prompt-4061847.txt"))
+  (should (string-match-p herald--prompt-file-regexp
                           "/var/folders/x/T/jetski-prompt-1174663245.txt"))
+  (should-not (string-match-p herald--prompt-file-regexp
+                              "/tmp/antigravity-prompt-1/notes.md"))
   (should-not (string-match-p herald--prompt-file-regexp "/tmp/jetski-prompt-1/notes.md")))
 
 ;;; Codex
